@@ -1,4 +1,7 @@
-﻿namespace MetadataScriptGenerator
+﻿using System.Text;
+using FirebirdSql.Data.FirebirdClient;
+
+namespace MetadataScriptGenerator
 {
     public static class Program
     {
@@ -78,12 +81,90 @@
         /// </summary>
         public static void BuildDatabase(string databaseDirectory, string scriptsDirectory)
         {
-            // TODO:
-            // 1) Utwórz pustą bazę danych FB 5.0 w katalogu databaseDirectory.
-            // 2) Wczytaj i wykonaj kolejno skrypty z katalogu scriptsDirectory
-            //    (tylko domeny, tabele, procedury).
-            // 3) Obsłuż błędy i wyświetl raport.
-            throw new NotImplementedException();
+            try
+            {
+                if (!Directory.Exists(databaseDirectory))
+                    Directory.CreateDirectory(databaseDirectory);
+        
+                string dbFile = Path.Combine(databaseDirectory, "MyDatabase.fdb");
+                Console.WriteLine($"Ścieżka do pliku bazy danych Firebird: {dbFile}");
+        
+                var csBuilder = new FbConnectionStringBuilder
+                {
+                    Database = dbFile,
+                    UserID = "SYSDBA",
+                    Password = "masterkey",
+                    ServerType = FbServerType.Default,
+                    Charset = "UTF8",
+                    DataSource = "localhost"
+                };
+                string connectionString = csBuilder.ToString();
+        
+                if (!File.Exists(dbFile))
+                {
+                    FbConnection.CreateDatabase(connectionString);
+                    Console.WriteLine("Baza danych została utworzona.");
+                }
+                else
+                {
+                    Console.WriteLine("Plik bazy danych już istnieje.");
+                }
+        
+                if (!Directory.Exists(scriptsDirectory))
+                {
+                    Console.WriteLine($"Katalog ze skryptami nie istnieje: {scriptsDirectory}");
+                    return;
+                }
+        
+                var sqlFiles = Directory.GetFiles(scriptsDirectory, "*.sql")
+                                        .OrderBy(f => f)
+                                        .ToList();
+        
+                if (sqlFiles.Count == 0)
+                {
+                    Console.WriteLine("Nie znaleziono żadnych plików SQL w katalogu ze skryptami.");
+                    return;
+                }
+        
+                using var conn = new FbConnection(connectionString);
+                conn.Open();
+                Console.WriteLine("Połączono z bazą danych.");
+        
+                using var tx = conn.BeginTransaction();
+                Console.WriteLine("Rozpoczęto transakcję budowy bazy danych.");
+        
+                try
+                {
+                    foreach (var file in sqlFiles)
+                    {
+                        string sql = File.ReadAllText(file);
+                        if (string.IsNullOrWhiteSpace(sql)) continue;
+        
+                        string fileName = Path.GetFileName(file);
+                        Console.WriteLine($"Wykonywanie skryptu: {fileName}");
+        
+                        using var cmd = new FbCommand(sql, conn, tx);
+                        cmd.ExecuteNonQuery();
+                    }
+        
+                    tx.Commit();
+                    Console.WriteLine("Zatwierdzono transakcję.");
+                    Console.WriteLine("Wszystkie skrypty wykonane pomyślnie.");
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine("Wystąpił błąd podczas wykonywania skryptów.");
+                    Console.WriteLine($"Szczegóły błędu: {ex.Message}");
+                    Console.WriteLine("Wycofywanie zmian w bazie danych.");
+                    tx.Rollback();
+                    throw;
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine("Błąd podczas budowania bazy danych: " + ex.Message);
+                throw;
+            }
         }
 
         /// <summary>
