@@ -8,7 +8,7 @@ Aplikacja konsolowa w .NET 8.0 z obsługą Firebird 5.0
 - uruchamiane za pomocą komendy w terminalu: ```dotnet run -- build-db --db-dir "C:\test_project\database" --scripts-dir "C:\test_project\scripts"```
 - przykładowe skrypty .sql do budowania bazy danych znajdują się w lokalizacji projektu ```"sql_scripts/scripts"```
 - logi wyświetlane przy poprawnym zbudowaniu bazy danych:
-```bash 
+```text
 Ścieżka do pliku bazy danych Firebird: C:\firebird_project\database\MyDatabase.fdb 
 Baza danych została utworzona. 
 Połączono z bazą danych. 
@@ -23,7 +23,7 @@ Baza danych została zbudowana pomyślnie.
 #### 2) generowanie skryptów metadanych z bazy danych do plików .sql: 
 - uruchamiane za pomocą komendy w terminalu: ```dotnet run -- export-scripts --connection-string "User=SYSDBA;Password=masterkey;Database=C:test_project\database\MyDatabase.fdb;ServerType=Default;Charset=UTF8;DataSource=localhost" --output-dir "C:\test_project\out"```
 - logi wyświetlane przy poprawnym wygenerowaniu skryptów metadanych z bazy danych: 
-```bash
+```text
 Połączono z bazą danych. 
 Wygenerowano Domains.sql 
 Wygenerowano Tables.sql 
@@ -35,7 +35,7 @@ Skrypty zostały wyeksportowane pomyślnie.
 - uruchamiane za pomocą komendy w terminalu: ```dotnet run -- update-db --connection-string "initial catalog=C:\firebird_project\database\MyDatabase.fdb;user id=SYSDBA;password=masterkey;server type=Default;character set=UTF8;data source=localhost" --scripts-dir "C:\firebird_project\scripts_update"```
 - przykładowe skrypty .sql do aktualizowania bazy danych znajdują się w lokalizacji projektu ```"sql_scripts/scripts_update"```
 - logi wyświetlane przy poprawnym zaktualizowaniu bazy danych:
-```bash
+```text
 Połączono z bazą danych. 
 Przetwarzanie: 001_Domains.sql 
 Pomijam domeny w update: 001_Domains.sql 
