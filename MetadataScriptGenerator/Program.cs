@@ -1,4 +1,5 @@
 ﻿using System.Text;
+using System.Text.RegularExpressions;
 using FirebirdSql.Data.FirebirdClient;
 
 namespace MetadataScriptGenerator
@@ -365,11 +366,254 @@ namespace MetadataScriptGenerator
         /// </summary>
         public static void UpdateDatabase(string connectionString, string scriptsDirectory)
         {
-            // TODO:
-            // 1) Połącz się z bazą danych przy użyciu connectionString.
-            // 2) Wykonaj skrypty z katalogu scriptsDirectory (tylko obsługiwane elementy).
-            // 3) Zadbaj o poprawną kolejność i bezpieczeństwo zmian.
-            throw new NotImplementedException();
+            if (!Directory.Exists(scriptsDirectory))
+                throw new Exception("Katalog ze skryptami nie istnieje.");
+        
+            using var conn = new FbConnection(connectionString);
+            conn.Open();
+            Console.WriteLine("Połączono z bazą danych.");
+        
+            var sqlFiles = Directory.GetFiles(scriptsDirectory, "*.sql")
+                                    .OrderBy(f => f)
+                                    .ToList();
+        
+            using var tx = conn.BeginTransaction();
+            try
+            {
+                foreach (var file in sqlFiles)
+                {
+                    string fileName = Path.GetFileName(file);
+                    Console.WriteLine($"Przetwarzanie: {fileName}");
+        
+                    string script = File.ReadAllText(file);
+        
+                    if (fileName.Contains("Domains", StringComparison.OrdinalIgnoreCase))
+                    {
+                        Console.WriteLine($"Pomijam domeny w update: {fileName}");
+                        continue;
+                    }
+                    else if (fileName.Contains("Tables", StringComparison.OrdinalIgnoreCase))
+                    {
+                        UpdateTables(conn, tx, script);
+                    }
+                    else if (fileName.Contains("Procedures", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var procs = SplitProcedures(script);
+                        foreach (var proc in procs)
+                            ExecuteProcedure(conn, tx, proc);
+                    }
+                }
+        
+                tx.Commit();
+                Console.WriteLine("Transakcja zatwierdzona.");
+            }
+            catch (Exception ex)
+            {
+                tx.Rollback();
+                Console.WriteLine("Błąd podczas aktualizacji bazy danych. Wykonano rollback.");
+                Console.WriteLine($"Szczegóły błędu: {ex.Message}");
+                throw;
+            }
+        }
+        
+        private static void ExecuteProcedure(FbConnection conn, FbTransaction tx, string sql)
+        {
+            if (string.IsNullOrWhiteSpace(sql)) return;
+        
+            string script = Regex.Replace(sql, @"^\s*CREATE\s+PROCEDURE", "CREATE OR ALTER PROCEDURE", RegexOptions.IgnoreCase);
+            script = Regex.Replace(script, @"^\s*ALTER\s+PROCEDURE", "CREATE OR ALTER PROCEDURE", RegexOptions.IgnoreCase);
+        
+            using var cmd = new FbCommand(script, conn, tx);
+            cmd.ExecuteNonQuery();
+        
+            var match = Regex.Match(script, @"CREATE OR ALTER PROCEDURE\s+""?(\w+)""?", RegexOptions.IgnoreCase);
+            string procName = match.Success ? match.Groups[1].Value : "unknown";
+        
+            Console.WriteLine($"Wykonano procedurę: {procName}");
+        }
+        
+        private static List<string> SplitProcedures(string script)
+        {
+            var list = new List<string>();
+            var lines = script.Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries);
+            var sb = new StringBuilder();
+        
+            foreach (var line in lines)
+            {
+                string trimmed = line.Trim();
+                if (string.IsNullOrEmpty(trimmed)) continue;
+        
+                if (trimmed.StartsWith("CREATE PROCEDURE", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.StartsWith("ALTER PROCEDURE", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (sb.Length > 0)
+                    {
+                        list.Add(sb.ToString().Trim());
+                        sb.Clear();
+                    }
+                }
+        
+                sb.AppendLine(trimmed);
+            }
+        
+            if (sb.Length > 0)
+                list.Add(sb.ToString().Trim());
+        
+            return list;
+        }
+        
+        private static void UpdateTables(FbConnection conn, FbTransaction tx, string script)
+        {
+            if (string.IsNullOrWhiteSpace(script)) return;
+        
+            var statements = script.Split(';')
+                                   .Select(s => s.Trim())
+                                   .Where(s => !string.IsNullOrEmpty(s))
+                                   .ToList();
+        
+            foreach (var stmt in statements)
+            {
+                if (stmt.StartsWith("CREATE TABLE", StringComparison.OrdinalIgnoreCase))
+                {
+                    string trimmed = stmt.Substring("CREATE TABLE".Length).Trim();
+                    int nameEnd = trimmed.IndexOf('(');
+                    if (nameEnd < 0) continue;
+        
+                    string tableName = trimmed.Substring(0, nameEnd).Trim().Trim('"');
+        
+                    if (!TableExists(conn, tx, tableName))
+                    {
+                        using var cmd = new FbCommand("CREATE TABLE " + trimmed, conn, tx);
+                        cmd.ExecuteNonQuery();
+                        Console.WriteLine($"Utworzono nową tabelę: {tableName}");
+                        continue;
+                    }
+        
+                    string columnsPart = trimmed[(nameEnd + 1)..trimmed.LastIndexOf(')')];
+                    var cols = ParseColumns(columnsPart);
+        
+                    foreach (var colDef in cols)
+                    {
+                        var (colName, colType) = ParseColumnDefinition(colDef);
+                        if (!ColumnExists(conn, tx, tableName, colName))
+                        {
+                            using var alterCmd = new FbCommand($"ALTER TABLE \"{tableName}\" ADD {colName} {colType}", conn, tx);
+                            alterCmd.ExecuteNonQuery();
+                            Console.WriteLine($"Dodano kolumnę {colName} ({colType}) do {tableName}");
+                        }
+                    }
+                }
+                else if (stmt.StartsWith("ALTER TABLE", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var cmd = new FbCommand(stmt, conn, tx);
+                    try
+                    {
+                        cmd.ExecuteNonQuery();
+        
+                        var alterMatch = Regex.Match(stmt,
+                            @"ALTER\s+TABLE\s+""?(\w+)""?\s+(.*)", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        
+                        if (alterMatch.Success)
+                        {
+                            string tableName = alterMatch.Groups[1].Value;
+                            string columnsPart = alterMatch.Groups[2].Value.Trim();
+        
+                            var addedCols = columnsPart.Split(',')
+                                                       .Select(c => c.Trim())
+                                                       .Where(c => !string.IsNullOrEmpty(c))
+                                                       .Select(c =>
+                                                       {
+                                                           if (c.StartsWith("ADD", StringComparison.OrdinalIgnoreCase))
+                                                               c = c[3..].Trim();
+        
+                                                           return ParseColumnDefinition(c);
+                                                       })
+                                                       .ToList();
+        
+                            foreach (var col in addedCols)
+                                Console.WriteLine($"Wykonano ALTER TABLE: dodano kolumnę {col.Name} ({col.Type}) do tabeli {tableName}");
+                        }
+                        else
+                        {
+                            Console.WriteLine($"Wykonano ALTER TABLE: {stmt}");
+                        }
+                    }
+                    catch (FbException ex)
+                    {
+                        if (ex.ErrorCode == 335544352)
+                            Console.WriteLine($"Kolumna już istnieje, pomijam: {stmt}");
+                        else
+                            throw;
+                    }
+                }
+                else
+                {
+                    using var cmd = new FbCommand(stmt, conn, tx);
+                    cmd.ExecuteNonQuery();
+                    Console.WriteLine($"Wykonano polecenie SQL: {stmt.Split(' ')[0]}");
+                }
+            }
+        }
+        
+        private static List<string> ParseColumns(string columnsPart)
+        {
+            var cols = new List<string>();
+            int parens = 0;
+            var sb = new StringBuilder();
+        
+            foreach (var ch in columnsPart)
+            {
+                if (ch == '(') parens++;
+                if (ch == ')') parens--;
+                if (ch == ',' && parens == 0)
+                {
+                    cols.Add(sb.ToString().Trim());
+                    sb.Clear();
+                }
+                else
+                    sb.Append(ch);
+            }
+        
+            if (sb.Length > 0)
+                cols.Add(sb.ToString().Trim());
+        
+            return cols;
+        }
+        
+        private static (string Name, string Type) ParseColumnDefinition(string colDef)
+        {
+            if (string.IsNullOrWhiteSpace(colDef))
+                return (string.Empty, string.Empty);
+        
+            int firstSpace = colDef.IndexOf(' ');
+            if (firstSpace < 0)
+                return (colDef.Trim('"'), string.Empty);
+        
+            string name = colDef.Substring(0, firstSpace).Trim('"');
+            string type = colDef.Substring(firstSpace + 1).Trim().TrimEnd(';');
+        
+            if (type.StartsWith("\"") && type.EndsWith("\""))
+                type = type[1..^1];
+        
+            return (name, type);
+        }
+        
+        private static bool TableExists(FbConnection conn, FbTransaction tx, string table)
+        {
+            using var cmd = new FbCommand(
+                "SELECT 1 FROM RDB$RELATIONS WHERE RDB$RELATION_NAME = @name", conn, tx);
+            cmd.Parameters.AddWithValue("name", table.ToUpper());
+            return cmd.ExecuteScalar() != null;
+        }
+        
+        private static bool ColumnExists(FbConnection conn, FbTransaction tx, string table, string column)
+        {
+            using var cmd = new FbCommand(
+                @"SELECT 1 FROM RDB$RELATION_FIELDS
+                  WHERE RDB$RELATION_NAME = @t AND RDB$FIELD_NAME = @c", conn, tx);
+            cmd.Parameters.AddWithValue("t", table.ToUpper());
+            cmd.Parameters.AddWithValue("c", column.ToUpper());
+            return cmd.ExecuteScalar() != null;
         }
     }
 }
