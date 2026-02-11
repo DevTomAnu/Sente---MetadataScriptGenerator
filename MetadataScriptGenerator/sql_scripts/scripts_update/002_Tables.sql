@@ -1,0 +1,3 @@
+ALTER TABLE "Users" 
+ADD "Age" INTEGER,
+ADD "Email" VARCHAR(50);
