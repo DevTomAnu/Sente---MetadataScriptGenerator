@@ -9,7 +9,7 @@ Aplikacja konsolowa w .NET 8.0 z obsługą Firebird 5.0
 - przykładowe skrypty .sql do budowania bazy danych znajdują się w lokalizacji projektu ```"sql_scripts/scripts"```
 - logi wyświetlane przy poprawnym zbudowaniu bazy danych:
 ```text
-Ścieżka do pliku bazy danych Firebird: C:\firebird_project\database\MyDatabase.fdb 
+Ścieżka do pliku bazy danych Firebird: C:\test_project\database\MyDatabase.fdb 
 Baza danych została utworzona. 
 Połączono z bazą danych. 
 Rozpoczęto transakcję budowy bazy danych. 
@@ -32,7 +32,7 @@ Skrypty zostały wyeksportowane pomyślnie.
 ```
 
 #### 3) aktualizowanie bazy danych na podstawie skryptów .sql: 
-- uruchamiane za pomocą komendy w terminalu: ```dotnet run -- update-db --connection-string "initial catalog=C:\firebird_project\database\MyDatabase.fdb;user id=SYSDBA;password=masterkey;server type=Default;character set=UTF8;data source=localhost" --scripts-dir "C:\firebird_project\scripts_update"```
+- uruchamiane za pomocą komendy w terminalu: ```dotnet run -- update-db --connection-string "initial catalog=C:\test_project\database\MyDatabase.fdb;user id=SYSDBA;password=masterkey;server type=Default;character set=UTF8;data source=localhost" --scripts-dir "C:\test_project\scripts_update"```
 - przykładowe skrypty .sql do aktualizowania bazy danych znajdują się w lokalizacji projektu ```"sql_scripts/scripts_update"```
 - logi wyświetlane przy poprawnym zaktualizowaniu bazy danych:
 ```text
